@@ -1,4 +1,4 @@
-/* チーム会計 LIFF画面 */
+/* チームポータル LIFF画面 */
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
@@ -104,7 +104,7 @@
     if (!list.items.length) html += '<div class="muted">取引はありません</div>';
     list.items.forEach(t => {
       TX[t.txId] = t;
-      html += '<div class="row" data-tx="' + t.txId + '"><div class="l"><div class="t">' + md(t.date) + '（' + wd(t.date) + '） ' + esc(t.category) + (t.imageUrl ? ' 📷' : '') + '</div>' +
+      html += '<div class="row" data-tx="' + t.txId + '"><div class="l"><div class="t">' + md(t.date) + '（' + wd(t.date) + '） ' + esc(t.category) + (t.hasImage ? ' 📷' : '') + '</div>' +
         '<div class="s">' + esc([t.party, t.memo].filter(Boolean).join(' ')) + '</div></div>' +
         '<div class="' + (t.kind === 'income' ? 'in' : 'out') + '">' + (t.kind === 'income' ? '+' : '−') + yen(t.amount) + '</div></div>';
     });
@@ -130,10 +130,10 @@
       '<div class="row"><div class="l">相手・店名</div><div>' + esc(t.party || '—') + '</div></div>' +
       '<div class="row"><div class="l">メモ</div><div>' + esc(t.memo || '—') + '</div></div>' +
       '<div class="row"><div class="l">登録方法</div><div>' + ({ photo: 'レシート写真', manual: '手入力', dues: '部費' }[t.method] || '') + '</div></div></div>';
-    if (t.imageUrl) html += '<button class="btn sub" id="img">レシート画像を開く</button>';
+    if (t.hasImage) html += '<button class="btn sub" id="img">レシート画像を見る</button>';
     if (ME.canEdit) html += '<button class="btn" id="edit">修正する</button><button class="btn danger" id="cancel">この取引を取り消す</button>';
     $app.innerHTML = html;
-    if (q('#img')) q('#img').onclick = () => liff.openWindow({ url: t.imageUrl, external: true });
+    if (q('#img')) q('#img').onclick = () => openReceipt({ txId: t.txId });
     if (q('#edit')) q('#edit').onclick = () => go('entry', { tx: t.txId });
     if (q('#cancel')) q('#cancel').onclick = e => {
       if (!confirm('この取引を取り消しますか？（記録は履歴に残ります）')) return;
@@ -159,7 +159,7 @@
       let html = '';
       if (pending) html += '<div class="card"><div class="muted">AIが読み取った内容です。違っていたら直してください。</div>' +
         (pending.duplicate ? '<div class="err">同じ日付・金額の取引がすでにあります。二重登録にご注意ください。</div>' : '') +
-        '<button class="btn sub" id="img">レシート画像を見る</button></div>';
+        (pending.hasImage ? '<button class="btn sub" id="img">レシート画像を見る</button>' : '') + '</div>';
       html += '<div class="card">';
       if (mode !== 'pending') html += '<label>区分</label><div class="seg"><button data-k="expense" class="' + (v.kind === 'expense' ? 'on no' : '') + '">支出</button><button data-k="income" class="' + (v.kind === 'income' ? 'on' : '') + '">収入</button></div>';
       html += '<label>日付</label><input type="date" id="date" value="' + esc(v.date) + '">' +
@@ -172,7 +172,7 @@
       const keep = () => { v.date = q('#date').value; v.amount = q('#amount').value; v.party = q('#party').value; v.memo = q('#memo').value; };
       qa('[data-k]').forEach(b => b.onclick = () => { keep(); v.kind = b.dataset.k; v.category = ''; draw(); });
       qa('[data-c]').forEach(b => b.onclick = () => { keep(); v.category = b.dataset.c; draw(); });
-      if (q('#img')) q('#img').onclick = () => liff.openWindow({ url: pending.imageUrl, external: true });
+      if (q('#img')) q('#img').onclick = () => openReceipt({ pendingId: pending.pendingId });
       q('#save').onclick = e => {
         keep();
         if (!v.category) { q('#err').textContent = '費目を選んでください'; return; }
@@ -272,9 +272,9 @@
         '<button class="btn" id="make">PDFを作成</button><div id="result"></div></div>';
     }
     html += '<div class="card"><div class="muted">作成済みの報告書</div>' + (reports.length ? reports.map(r =>
-      '<div class="row"><div class="l"><div class="t">' + esc(r.title) + '</div><div class="s">' + esc(r.from) + '〜' + esc(r.to) + '・' + esc(r.createdAt.slice(0, 10)) + '作成</div></div><button class="chip" data-open="' + esc(r.url) + '">開く</button></div>').join('') : '<div class="muted">まだありません</div>') + '</div>';
+      '<div class="row"><div class="l"><div class="t">' + esc(r.title) + '</div><div class="s">' + esc(r.from) + '〜' + esc(r.to) + '・' + esc(r.createdAt.slice(0, 10)) + '作成</div></div><button class="chip" data-open="' + esc(r.reportId) + '">開く</button></div>').join('') : '<div class="muted">まだありません</div>') + '</div>';
     $app.innerHTML = html;
-    qa('[data-open]').forEach(b => b.onclick = () => liff.openWindow({ url: b.dataset.open, external: true }));
+    qa('[data-open]').forEach(b => b.onclick = () => openReport(b.dataset.open));
     if (!ME.isEditor) return;
     qa('[data-r]').forEach(b => b.onclick = () => {
       qa('[data-r]').forEach(x => x.classList.remove('on')); b.classList.add('on');
@@ -285,10 +285,81 @@
       const r = await api('createReport', { from: q('#from').value, to: q('#to').value, detail: q('#detail').checked });
       q('#result').innerHTML = '<div class="card" style="margin-top:12px;background:var(--main-weak)"><b>作成しました</b><div class="muted">収入 ' + yen(r.summary.income) + '／支出 ' + yen(r.summary.expense) + '／次期繰越 ' + yen(r.summary.closing) + '</div>' +
         '<button class="btn" id="openR">PDFを開く</button><button class="btn sub" id="shareR">LINEグループに共有</button></div>';
-      q('#openR').onclick = () => liff.openWindow({ url: r.url, external: true });
-      q('#shareR').onclick = () => share([{ type: 'text', text: '【' + ME.team.name + '】収支報告書を作成しました（' + r.from + '〜' + r.to + '）\n' + r.url }]);
+      q('#openR').onclick = () => openReport(r.reportId);
+      q('#shareR').onclick = () => share([{ type: 'text', text: '【' + ME.team.name + '】収支報告書を作成しました（' + r.from + '〜' + r.to + '）\nチームのメンバーは、こちらから開けます（LINEでのログインが必要です）\n' + liffUrl('report') }]);
     });
   };
+
+  /* ---------- 非公開ファイルの表示（ドライブは非公開のまま、API経由で中身を受け取る） ---------- */
+  function b64Blob(b64, mime) {
+    const bin = atob(b64); const u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new Blob([u], { type: mime });
+  }
+  function overlay(inner) {
+    const v = document.createElement('div'); v.className = 'viewer';
+    v.innerHTML = '<div class="vbody">' + inner + '</div><div class="bar"><button class="btn sub" id="vclose">閉じる</button></div>';
+    document.body.appendChild(v);
+    v._urls = [];
+    v.querySelector('#vclose').onclick = () => { v.remove(); v._urls.forEach(u => URL.revokeObjectURL(u)); };
+    return v;
+  }
+  async function openReceipt(params) {
+    const v = overlay('<div class="center" style="color:#fff">読み込み中…</div>');
+    try {
+      const r = await api('receiptImage', params);
+      v.querySelector('.vbody').innerHTML = '<img alt="レシート画像" src="data:' + esc(r.mime) + ';base64,' + r.data + '">';
+    } catch (e) { v.remove(); toast(e.message); }
+  }
+  let pdfjsReady = null;
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (!pdfjsReady) pdfjsReady = new Promise((ok, ng) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; ok(window.pdfjsLib); };
+      s.onerror = () => { pdfjsReady = null; ng(new Error('PDFの表示部品を読み込めませんでした')); };
+      document.head.appendChild(s);
+    });
+    return pdfjsReady;
+  }
+  async function savePdf(blob, name) {
+    const file = new File([blob], name, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  async function openReport(reportId) {
+    const v = overlay('<div class="center" style="color:#fff">読み込み中…</div>');
+    try {
+      const r = await api('reportPdf', { reportId: reportId });
+      const blob = b64Blob(r.data, 'application/pdf');
+      const dl = document.createElement('button'); dl.className = 'btn'; dl.id = 'vsave'; dl.textContent = '保存・共有';
+      dl.onclick = () => savePdf(blob, r.name || 'report.pdf').catch(e => toast(e.message));
+      v.querySelector('.bar').appendChild(dl);
+      const body = v.querySelector('.vbody');
+      try {
+        const pdfjs = await loadPdfJs();
+        const doc = await pdfjs.getDocument({ data: atob(r.data) }).promise;
+        body.innerHTML = '';
+        for (let i = 1; i <= doc.numPages; i++) {
+          const page = await doc.getPage(i);
+          const w1 = page.getViewport({ scale: 1 }).width;
+          const vp = page.getViewport({ scale: Math.min(3, (body.clientWidth || 360) * (window.devicePixelRatio || 1) / w1) });
+          const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; c.className = 'pdfpage';
+          body.appendChild(c);
+          await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        }
+      } catch (e) {
+        // 表示部品が使えないときは、端末のPDF表示に任せる
+        const url = URL.createObjectURL(blob); v._urls.push(url);
+        body.innerHTML = '<iframe title="収支報告書" src="' + url + '" style="width:100%;flex:1;border:0;background:#fff"></iframe>';
+      }
+    } catch (e) { v.remove(); toast(e.message); }
+  }
 
   async function share(messages) {
     if (!liff.isApiAvailable('shareTargetPicker')) { toast('この端末では共有できません。LINEアプリで開いてください'); return; }

@@ -1,0 +1,6 @@
+# 認証情報・秘密の値は入れない
+.clasprc.json
+.clasp.json
+.env
+*.env
+credentials*.json
