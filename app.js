@@ -641,7 +641,7 @@
         cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
         URL.revokeObjectURL(img.src);
-        resolve(cv.toDataURL('image/jpeg', 0.85).split(',')[1]);
+        resolve(cv.toDataURL('image/jpeg', 0.8).split(',')[1]);
       };
       img.onerror = () => reject(new Error('画像を読み込めませんでした'));
       img.src = URL.createObjectURL(file);
@@ -654,7 +654,7 @@
     try {
       for (const f of files) {
         btn.textContent = 'アップ中… ' + (done + 1) + '/' + files.length;
-        const data = await resizeImage(f, 1600);
+        const data = await resizeImage(f, 1280);  // 送る量を減らす（長辺1280px・画質0.8。スマホの画面で見るには十分）
         const r = await api('uploadPhoto', { data: data, mime: 'image/jpeg', date: date });
         lastKey = r.albumKey; done++;
       }
