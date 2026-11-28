@@ -28,9 +28,35 @@
   function q(sel) { return $app.querySelector(sel); }
   function qa(sel) { return Array.from($app.querySelectorAll(sel)); }
 
+  /* ---------- 前回の表示内容の一時保存 ----------
+   * 画面ごとに「その画面が読んだデータ」を端末（localStorage）に置き、次に開いたときは先にそれで表示して、
+   * 裏で最新を1回の一括取得（batch）で取り直し、違っていれば差し替える。
+   * 入力欄のある画面は、古い内容で入力が始まらないよう先出ししない。何かを保存したら一時保存は消す。
+   */
+  const READ_ACTIONS = ['me', 'balance', 'list', 'pending', 'players', 'dues', 'children', 'reports', 'events', 'event', 'albums', 'album', 'members'];
+  const NOT_WRITE = ['photoData', 'receiptImage', 'reportPdf', 'batch'];
+  const NO_SWR = { entry: 1, eventEdit: 1, settings: 1, dues: 1, players: 1, children: 1, help: 1 };
+  const STORE = 'tp1:';
+  let USER_KEY = '';
+  function hashStr(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+  function skey(name) { return STORE + USER_KEY + ':' + name; }
+  function viewKey() { return skey('v' + location.search); }
+  function loadStore(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function saveStore(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { clearStore(true); try { localStorage.setItem(k, JSON.stringify(v)); } catch (e2) { /* 置けなくても動く */ } }
+  }
+  function clearStore(keepMe) {
+    try {
+      Object.keys(localStorage).filter(k => k.indexOf(STORE + USER_KEY + ':') === 0 && !(keepMe && k === skey('me'))).forEach(k => localStorage.removeItem(k));
+    } catch (e) { /* 使えない端末では何もしない */ }
+  }
+  function callKey(action, params) { return action + ':' + JSON.stringify(params || {}); }
+  let PRELOAD = null;   // この描画で使ってよい取得済みデータ {callKey: data}
+  let RECORD = null;    // この描画で読んだデータ（一時保存用）
+
   // 体感時間の計測：各API呼び出しの往復時間を、次の呼び出しに添えて送る（操作名とミリ秒だけ）
   const RTT = [];
-  async function api(action, params) {
+  async function post(action, params) {
     const body = Object.assign({ idToken: liff.getIDToken(), action: action }, params || {});
     if (RTT.length) body._rtt = RTT.splice(0, 12);
     const t0 = performance.now();
@@ -42,6 +68,22 @@
       throw new Error(j.error);
     }
     return j.data;
+  }
+  async function api(action, params) {
+    const k = callKey(action, params);
+    let data;
+    if (PRELOAD && Object.prototype.hasOwnProperty.call(PRELOAD, k)) { data = PRELOAD[k]; delete PRELOAD[k]; }
+    else {
+      data = await post(action, params);
+      if (READ_ACTIONS.indexOf(action) < 0 && NOT_WRITE.indexOf(action) < 0) clearStore(true);   // 書き込んだら一時保存は古くなる
+      if (action === 'me') saveStore(skey('me'), data);
+    }
+    if (RECORD && READ_ACTIONS.indexOf(action) >= 0) RECORD.push({ action: action, params: params || {}, data: data });
+    return data;
+  }
+  /** まとめて取る。calls: [{action, params}] → [{ok, data, error}] */
+  async function batch(calls) {
+    return post('batch', { calls: calls.map(c => Object.assign({ action: c.action }, c.params || {})) });
   }
 
   async function busy(btn, fn) {
@@ -68,12 +110,30 @@
   window.addEventListener('popstate', e => { depth = e.state && e.state.d ? e.state.d : 0; render(); });
   $back.addEventListener('click', () => { if (depth > 0) history.back(); else liff.closeWindow(); });
 
-  async function render() {
+  let SEQ = 0, TOUCHED = false;
+  ['pointerdown', 'keydown', 'input'].forEach(t => document.addEventListener(t, () => { TOUCHED = true; }, true));
+
+  function currentView() {
     const sp = new URLSearchParams(location.search);
-    const view = sp.get('view') || 'list';
-    const p = Object.fromEntries(sp.entries());
+    return { view: sp.get('view') || 'list', p: Object.fromEntries(sp.entries()) };
+  }
+
+  /** 初めて開く画面で、最初に読むと分かっているもの（一括取得に混ぜて往復を1回にする） */
+  function guessCalls(view, p) {
+    const localToday = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    if (view === 'list' && (!p.range || p.range === 'fy')) return [{ action: 'balance' }, { action: 'list', params: { filter: { kind: p.kind || '' } } }];
+    if (view === 'events' && p.past !== '1') return [{ action: 'events', params: { from: localToday, to: '9999-12-31' } }];
+    if (view === 'event' && p.id) return [{ action: 'event', params: { eventId: p.id } }];
+    if (view === 'album' && p.key) return [{ action: 'album', params: { albumKey: p.key } }];
+    if (view === 'entry' && p.pending) return [{ action: 'pending', params: { pendingId: p.pending } }];
+    if (view === 'dues') return [{ action: 'dues', params: { ym: p.ym || localToday.slice(0, 7) } }];
+    const one = { albums: 'albums', reports: 'reports', players: 'players', children: 'children' }[view];
+    return one ? [{ action: one }] : [];
+  }
+
+  async function draw(view, p, silent) {
     $back.style.display = depth > 0 ? '' : 'none';
-    window.scrollTo(0, 0);
+    if (!silent) window.scrollTo(0, 0);
     if (!ME.joined && view !== 'help') {
       setTitle(C.SERVICE_NAME);
       $app.innerHTML = '<div class="card">まだチームに参加していません。<br>トーク画面で「チームを作る」と送るか、招待コード（6文字）を送ってください。</div><button class="btn" id="close">トークに戻る</button>';
@@ -82,8 +142,62 @@
     }
     $team.textContent = ME.team.name + '（' + ME.roleLabel + '）';
     const fn = VIEWS[view] || VIEWS.list;
-    loading();
+    if (!silent) loading();
     try { await fn(p); } catch (e) { showError(e); }
+  }
+
+  /**
+   * 画面を描く。first=true は起動直後（ME がまだ最新でない）。
+   *  - 前回の内容があれば先にそれで描き、裏で最新を一括取得して、違っていて操作もしていなければ描き直す
+   *  - 無ければ、ME と最初に読むものを1回の一括取得でまとめて取ってから描く
+   */
+  async function render(first) {
+    const seq = ++SEQ;
+    const { view, p } = currentView();
+    const k = viewKey();
+    const stored = NO_SWR[view] ? null : loadStore(k);
+    const cachedMe = loadStore(skey('me'));
+    PRELOAD = null; RECORD = null;
+
+    if (stored && stored.calls && stored.calls.length && (ME || cachedMe)) {
+      if (!ME) ME = cachedMe;
+      PRELOAD = {};
+      stored.calls.forEach(c => { PRELOAD[callKey(c.action, c.params)] = c.data; });
+      await draw(view, p, false);
+      if (seq !== SEQ) return;
+      TOUCHED = false;
+      let fresh;
+      try { fresh = await batch([{ action: 'me' }].concat(stored.calls)); } catch (e) { return; }
+      if (seq !== SEQ) return;
+      const meOld = JSON.stringify(ME);
+      if (fresh[0] && fresh[0].ok) { ME = fresh[0].data; saveStore(skey('me'), ME); }
+      const freshCalls = stored.calls.map((c, i) => ({ action: c.action, params: c.params, ok: fresh[i + 1] && fresh[i + 1].ok, data: fresh[i + 1] && fresh[i + 1].data }));
+      const changed = JSON.stringify(ME) !== meOld || freshCalls.some((c, i) => !c.ok || JSON.stringify(c.data) !== JSON.stringify(stored.calls[i].data));
+      saveStore(k, { calls: freshCalls.filter(c => c.ok).map(c => ({ action: c.action, params: c.params, data: c.data })) });
+      if (changed && !TOUCHED && seq === SEQ) {
+        PRELOAD = {};
+        freshCalls.filter(c => c.ok).forEach(c => { PRELOAD[callKey(c.action, c.params)] = c.data; });
+        RECORD = [];
+        await draw(view, p, true);
+        if (seq === SEQ && RECORD.length) saveStore(k, { calls: RECORD });
+        RECORD = null;
+      }
+      return;
+    }
+
+    const guesses = first || !ME ? guessCalls(view, p) : [];
+    if (first || !ME) {
+      const res = await batch([{ action: 'me' }].concat(guesses));
+      if (!res[0].ok) throw new Error(res[0].error);
+      ME = res[0].data; saveStore(skey('me'), ME);
+      PRELOAD = {};
+      guesses.forEach((c, i) => { if (res[i + 1] && res[i + 1].ok) PRELOAD[callKey(c.action, c.params)] = res[i + 1].data; });
+    }
+    if (seq !== SEQ) return;
+    RECORD = [];
+    await draw(view, p, false);
+    if (seq === SEQ && RECORD.length && !NO_SWR[view]) saveStore(k, { calls: RECORD });
+    RECORD = null;
   }
 
   /* ---------- 会計：一覧 ---------- */
@@ -311,10 +425,14 @@
   }
   async function openReceipt(params) {
     const v = overlay('<div class="center" style="color:#fff">読み込み中…</div>');
+    const body = v.querySelector('.vbody');
+    let shown = false;
+    const put = r => { body.innerHTML = '<img alt="レシート画像" src="data:' + esc(r.mime) + ';base64,' + r.data + '">'; shown = true; };
+    api('receiptImage', Object.assign({ size: 'thumb' }, params)).then(r => { if (!shown && r.thumb) put(r); }).catch(() => { /* 縮小版が無くても本体を待つ */ });
     try {
       const r = await api('receiptImage', params);
-      v.querySelector('.vbody').innerHTML = '<img alt="レシート画像" src="data:' + esc(r.mime) + ';base64,' + r.data + '">';
-    } catch (e) { v.remove(); toast(e.message); }
+      if (document.body.contains(v)) put(r);
+    } catch (e) { if (!shown) { v.remove(); toast(e.message); } }
   }
   let pdfjsReady = null;
   function loadPdfJs() {
@@ -497,15 +615,21 @@
   };
 
   /* ---------- 写真・アルバム ---------- */
+  /** 縮小版を6枚ずつ、3本まで並行して取り、届いたものから表示する（本体は開いたときに読む） */
   async function loadThumbs(ids) {
+    const show = id => qa('[data-ph="' + id + '"]').forEach(el => { if (THUMBS[id]) el.style.backgroundImage = 'url(' + THUMBS[id] + ')'; });
+    ids.forEach(show);
     const need = ids.filter(id => !THUMBS[id]);
-    for (let i = 0; i < need.length; i += 12) {
-      const chunk = need.slice(i, i + 12);
-      const res = await api('photoData', { photoIds: chunk, size: 'thumb' });
-      res.forEach(r => { THUMBS[r.photoId] = 'data:' + r.mime + ';base64,' + r.data; });
-      chunk.forEach(id => qa('[data-ph="' + id + '"]').forEach(el => { if (THUMBS[id]) el.style.backgroundImage = 'url(' + THUMBS[id] + ')'; }));
-    }
-    ids.forEach(id => qa('[data-ph="' + id + '"]').forEach(el => { if (THUMBS[id]) el.style.backgroundImage = 'url(' + THUMBS[id] + ')'; }));
+    const chunks = [];
+    for (let i = 0; i < need.length; i += 6) chunks.push(need.slice(i, i + 6));
+    const worker = async () => {
+      while (chunks.length) {
+        const chunk = chunks.shift();
+        const res = await api('photoData', { photoIds: chunk, size: 'thumb' });
+        res.forEach(r => { THUMBS[r.photoId] = 'data:' + r.mime + ';base64,' + r.data; show(r.photoId); });
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
   }
 
   function resizeImage(file, max) {
@@ -567,7 +691,7 @@
     const usage = ME.usage.photos;
     let date = today();
     if (p.key.indexOf('M:') === 0 && p.key.slice(2) !== ym()) date = p.key.slice(2) + '-01';
-    if (p.key.indexOf('E:') === 0) { try { date = (await api('event', { eventId: p.key.slice(2) })).event.date; } catch (e) { /* 予定が消えた場合は今日 */ } }
+    if (p.key.indexOf('E:') === 0 && d.eventDate) date = d.eventDate;
     let html = uploadButtonHtml(usage.left);
     if (!d.photos.length) html += '<div class="center">このアルバムにはまだ写真がありません</div>';
     html += '<div class="grid">' + d.photos.map(ph => '<div class="ph" data-ph="' + ph.photoId + '" data-open="' + ph.photoId + '" data-mine="' + (ph.mine ? 1 : 0) + '"></div>').join('') + '</div>';
@@ -658,9 +782,9 @@
     try {
       await liff.init({ liffId: C.LIFF_ID });
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
-      ME = await api('me');
+      try { USER_KEY = hashStr(String((liff.getDecodedIDToken() || {}).sub || '')); } catch (e) { USER_KEY = ''; }
       history.replaceState({ d: 0 }, '', location.href);
-      render();
+      await render(true);
     } catch (e) { showError(e); }
   }
   boot();
