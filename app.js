@@ -28,10 +28,15 @@
   function q(sel) { return $app.querySelector(sel); }
   function qa(sel) { return Array.from($app.querySelectorAll(sel)); }
 
+  // 体感時間の計測：各API呼び出しの往復時間を、次の呼び出しに添えて送る（操作名とミリ秒だけ）
+  const RTT = [];
   async function api(action, params) {
     const body = Object.assign({ idToken: liff.getIDToken(), action: action }, params || {});
+    if (RTT.length) body._rtt = RTT.splice(0, 12);
+    const t0 = performance.now();
     const res = await fetch(C.API_URL, { method: 'POST', body: JSON.stringify(body) });
     const j = await res.json();
+    if (RTT.length < 24) RTT.push({ a: action, ms: Math.round(performance.now() - t0) });
     if (!j.ok) {
       if (/有効期限/.test(j.error)) { liff.login({ redirectUri: location.href }); }
       throw new Error(j.error);
