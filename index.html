@@ -71,10 +71,19 @@
   .sum { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; text-align:center; }
   .sum div { background:var(--bg); border-radius:10px; padding:8px 0; font-size:12px; color:var(--sub); }
   .sum b { display:block; font-size:20px; color:var(--ink); }
+  /* 運営からのお知らせ（画面上部） */
+  #notices { max-width:640px; margin:0 auto; padding:12px 12px 0; }
+  #notices:empty { display:none; }
+  .notice { position:relative; background:#FFF8E1; border:1px solid #F3D27A; border-radius:12px; padding:10px 40px 10px 12px; margin-bottom:8px; font-size:14px; }
+  .notice.imp { background:#FDECEA; border-color:#F2B8B5; }
+  .notice .nt { font-weight:700; }
+  .notice .nb { margin-top:4px; white-space:pre-wrap; color:var(--ink); }
+  .notice .nx { position:absolute; top:6px; right:6px; border:none; background:none; font-size:20px; color:var(--sub); padding:4px 8px; }
 </style>
 </head>
 <body>
 <header><button class="back" id="back" style="display:none" aria-label="戻る">‹</button><div style="flex:1;min-width:0"><h1 id="title">読み込み中…</h1><div class="team" id="teamName"></div></div></header>
+<div id="notices"></div>
 <main id="app"><div class="center">読み込み中…</div></main>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="config.js"></script>

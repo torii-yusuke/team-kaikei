@@ -131,9 +131,29 @@
     return one ? [{ action: one }] : [];
   }
 
+  /* ---------- 運営からのお知らせ（画面上部）。閉じたものは端末に覚える。重要なものは閉じられない ---------- */
+  const NOTICE_HIDDEN = 'tpn:hidden';
+  function drawNotices() {
+    const el = document.getElementById('notices');
+    if (!el) return;
+    let hidden = {};
+    try { hidden = JSON.parse(localStorage.getItem(NOTICE_HIDDEN) || '{}') || {}; } catch (e) { hidden = {}; }
+    const list = ((ME && ME.notices) || []).filter(n => n.level === 'important' || !hidden[n.noticeId]);
+    el.innerHTML = list.map(n => '<div class="notice' + (n.level === 'important' ? ' imp' : '') + '">' +
+      '<div class="nt">' + (n.level === 'important' ? '【重要】' : '') + esc(n.title || 'お知らせ') + '</div>' +
+      (n.body ? '<div class="nb">' + esc(n.body) + '</div>' : '') +
+      (n.level === 'important' ? '' : '<button class="nx" data-nx="' + esc(n.noticeId) + '" aria-label="閉じる">×</button>') + '</div>').join('');
+    el.querySelectorAll('[data-nx]').forEach(b => b.onclick = () => {
+      hidden[b.dataset.nx] = 1;
+      try { localStorage.setItem(NOTICE_HIDDEN, JSON.stringify(hidden)); } catch (e) { /* 覚えられなくても閉じる */ }
+      b.parentNode.remove();
+    });
+  }
+
   async function draw(view, p, silent) {
     $back.style.display = depth > 0 ? '' : 'none';
     if (!silent) window.scrollTo(0, 0);
+    drawNotices();
     if (!ME.joined && view !== 'help') {
       setTitle(C.SERVICE_NAME);
       $app.innerHTML = '<div class="card">まだチームに参加していません。<br>トーク画面で「チームを作る」と送るか、招待コード（6文字）を送ってください。</div><button class="btn" id="close">トークに戻る</button>';
@@ -217,6 +237,13 @@
     const [bal, list] = await Promise.all([api('balance'), api('list', { filter: filter })]);
     let html = '<div class="card"><div class="muted">現在の残高</div><div class="big">' + yen(bal.balance) + '</div>' +
       '<div class="muted" style="margin-top:6px">今月 収入 ' + yen(bal.monthIncome) + '／支出 ' + yen(bal.monthExpense) + '<br>年度開始 ' + esc(bal.fyStartDate) + '・前年度繰越 ' + yen(bal.carryover) + '</div></div>';
+    // 確認待ちのレシート（読み取りが返信に間に合わなかったもの・カードのボタンを押していないもの）
+    if (list.pendings && list.pendings.length) {
+      html += '<div class="card"><div style="font-weight:700">確認待ちのレシート（' + list.pendings.length + '件）</div><div class="muted">読み取り結果を確認して、登録してください。</div>' +
+        list.pendings.map(x => '<div class="row" data-pend="' + esc(x.pendingId) + '"><div class="l"><div class="t">' + (x.date ? md(x.date) + '（' + wd(x.date) + '） ' : '') + esc(x.store || '（店名読み取れず）') + '</div>' +
+          '<div class="s">' + esc(String(x.createdAt).slice(5, 16).replace('-', '/')) + ' 取込' + (x.mine ? '' : '（ほかの方）') + '</div></div>' +
+          '<div class="out">' + (x.amount ? yen(x.amount) : '—') + '</div></div>').join('') + '</div>';
+    }
     html += '<div class="tabs">' + [['fy', '今年度'], ['month', '今月'], ['last', '先月']].map(r => '<button data-range="' + r[0] + '" class="' + (r[0] === range ? 'on' : '') + '">' + r[1] + '</button>').join('') +
       [['', 'すべて'], ['income', '収入'], ['expense', '支出']].map(r => '<button data-kind="' + r[0] + '" class="' + (r[0] === kind ? 'on' : '') + '">' + r[1] + '</button>').join('') + '</div>';
     html += '<div class="card">';
@@ -234,6 +261,7 @@
     qa('[data-range]').forEach(b => b.onclick = () => go('list', { range: b.dataset.range, kind: kind }, true));
     qa('[data-kind]').forEach(b => b.onclick = () => go('list', { range: range, kind: b.dataset.kind }, true));
     qa('[data-tx]').forEach(r => r.onclick = () => go('tx', { id: r.dataset.tx }));
+    qa('[data-pend]').forEach(r => r.onclick = () => go('entry', { pending: r.dataset.pend }));
     if (q('#add')) q('#add').onclick = () => go('entry');
     q('#rep').onclick = () => go('report');
   };
@@ -291,7 +319,8 @@
       if (pending) html += '<div class="card"><div class="muted">AIが読み取った内容です。違っていたら直してください。</div>' +
         (pending.dupLevel === 'lock' && pending.dup ? '<div class="err">同じレシートがすでに登録されています（' + esc(dupText(pending.dup)) + '）。このままでは登録できません。</div>'
           : pending.duplicate ? '<div class="err">同じ店・日付・金額の取引がすでにあります' + (pending.dup ? '（' + esc(dupText(pending.dup)) + '）' : '') + '。二重登録にご注意ください。</div>' : '') +
-        (pending.hasImage ? '<button class="btn sub" id="img">レシート画像を見る</button>' : '') + '</div>';
+        (pending.hasImage ? '<button class="btn sub" id="img">レシート画像を見る</button>' : '') +
+        '<button class="btn danger" id="discard">このレシートは登録しない</button></div>';
       html += '<div class="card">';
       if (mode !== 'pending') html += '<label>区分</label><div class="seg"><button data-k="expense" class="' + (v.kind === 'expense' ? 'on no' : '') + '">支出</button><button data-k="income" class="' + (v.kind === 'income' ? 'on' : '') + '">収入</button></div>';
       html += '<label>日付</label><input type="date" id="date" value="' + esc(v.date) + '">' +
@@ -314,6 +343,12 @@
       ['#date', '#amount', '#party', '#time', '#receiptNo'].forEach(s => { if (q(s)) q(s).addEventListener('input', () => { blocked = null; if (q('#dupbox')) q('#dupbox').remove(); }); });
       if (q('#img')) q('#img').onclick = () => openReceipt({ pendingId: pending.pendingId });
       if (q('#tolist')) q('#tolist').onclick = () => go('list', {}, true);
+      // 確認画面を閉じる：収支一覧から開いたなら一覧へ、トークのカードから開いたならトークへ戻る
+      const leave = () => { if (depth > 0) go('list', {}, true); else setTimeout(() => liff.closeWindow(), 900); };
+      if (q('#discard')) q('#discard').onclick = e => {
+        if (!confirm('このレシートを登録せずに閉じますか？')) return;
+        busy(e.target, async () => { await api('discardPending', { pendingId: pending.pendingId }); toast('登録しませんでした'); leave(); });
+      };
       const save = (btn, force) => {
         keep();
         if (!v.category) { q('#err').textContent = '費目を選んでください'; return; }
@@ -329,7 +364,7 @@
             return;
           }
           toast((force ? '別の取引として' : '') + '保存しました。残高 ' + yen(r.balance));
-          if (mode === 'pending') { setTimeout(() => liff.closeWindow(), 900); return; }
+          if (mode === 'pending') { leave(); return; }
           go('list', {}, true);
         }).catch(err => { if (q('#err')) q('#err').textContent = err.message; });
       };
@@ -354,7 +389,16 @@
           '<span style="flex:1">' + esc(i.name) + ' <span class="muted">' + esc(i.grade) + '</span>' + (i.paid ? '<br><span class="muted">' + esc(i.paidDate) + ' 納入</span>' : '') + '</span><span>' + yen(i.paid ? i.amount : i.fee) + '</span></label>').join('') +
         '<label>納入日（新しくチェックした分）</label><input type="date" id="pd" value="' + today() + '">' +
         '<button class="btn" id="save">保存する</button></div>';
-      html += '<div class="card"><div class="muted">保護者が「わが子の登録」をしている未納の部員に、お知らせを個別に送れます。今月の残り：' + d.pushesLeft + '通</div><button class="btn sub" id="notify">未納の保護者にお知らせ</button></div>';
+      // 未納の案内：公式アカウントからは送らず、会計担当・代表自身のLINEから共有する（通数を使わない）
+      const fams = d.families || [], nop = d.noParent || [];
+      if (unpaid) {
+        html += '<div class="card"><div style="font-weight:700">未納のご案内</div>' +
+          '<div class="muted">あなたのLINEから、保護者の方やグループに送ります。保護者ごとの案内には、その家庭のお子さんの名前だけが入ります。</div>' +
+          fams.map(f => '<div class="row"><div class="l"><div class="t">' + esc(f.parentName) + ' さん</div><div class="s">' + f.children.map(c => esc(c.name) + 'さん ' + yen(c.fee)).join('・') + '</div></div>' +
+            '<button class="chip" data-share="' + esc(f.key) + '">LINEで共有</button></div>').join('') +
+          (nop.length ? '<div class="muted" style="margin-top:8px">保護者が「わが子の登録」をしていない未納の部員：' + nop.map(c => esc(c.name)).join('、') + '（全体向けの案内をお使いください）</div>' : '') +
+          '<button class="btn sub" id="shareAll">全体向けの案内をLINEで共有（名前なし）</button></div>';
+      }
     }
     html += '<button class="btn sub" id="pl2">部員名簿を編集</button>';
     $app.innerHTML = html;
@@ -367,13 +411,16 @@
       toast('保存しました（登録 ' + r.added + '件・取消 ' + r.removed + '件）');
       go('dues', { ym: month }, true);
     });
-    if (q('#notify')) q('#notify').onclick = e => {
-      if (!confirm(month + '分が未納の部員の保護者にお知らせを送ります。よろしいですか？')) return;
-      busy(e.target, async () => {
-        const r = await api('notifyUnpaid', { ym: month });
-        toast(r.message || (r.sent + '人に送りました'));
-      });
-    };
+    const monthLabel = Number(month.slice(0, 4)) + '年' + Number(month.slice(5, 7)) + '月';
+    qa('[data-share]').forEach(b => b.onclick = () => {
+      const f = (d.families || []).find(x => x.key === b.dataset.share);
+      if (!f) return;
+      share([{ type: 'text', text: '【' + ME.team.name + '】' + monthLabel + '分の部費のお知らせ\n' +
+        f.children.map(c => '・' + c.name + 'さん ' + yen(c.fee)).join('\n') +
+        '\nのお支払いが確認できていません。会計担当までお願いします。\n（行き違いの場合はご容赦ください）' }]);
+    });
+    if (q('#shareAll')) q('#shareAll').onclick = () => share([{ type: 'text', text: '【' + ME.team.name + '】' + monthLabel + '分の部費について\n' +
+      'お支払いをまだ確認できていないご家庭があります。お心当たりの方は、会計担当までお願いします。\n（行き違いの場合はご容赦ください）' }]);
   };
 
   /* ---------- 部員名簿 ---------- */
@@ -755,7 +802,7 @@
     setTitle('設定・その他');
     const u = ME.usage;
     let html = '<div class="card"><div style="font-weight:700">' + esc(ME.team.name) + '</div><div class="muted">あなたの役割：' + esc(ME.roleLabel) + '<br>プラン：' + esc(ME.planLabel) + (ME.paidUntil ? '（有料期限 ' + esc(ME.paidUntil) + '）' : '') + '</div>' +
-      '<div class="muted" style="margin-top:6px">今月の残り：レシート ' + u.receipts.left + '/' + u.receipts.limit + '枚・写真 ' + u.photos.left + '/' + u.photos.limit + '枚・お知らせ ' + u.pushes.left + '/' + u.pushes.limit + '通</div></div>';
+      '<div class="muted" style="margin-top:6px">今月の残り：レシート ' + u.receipts.left + '/' + u.receipts.limit + '枚・写真 ' + u.photos.left + '/' + u.photos.limit + '枚</div></div>';
     if (ME.teams.length > 1) html += '<div class="card"><div class="muted">チームの切り替え</div>' + ME.teams.map(t => '<div class="row"><div class="l">' + esc(t.name) + '</div>' + (t.teamId === ME.team.teamId ? '<span class="tag green">表示中</span>' : '<button class="chip" data-sw="' + t.teamId + '">切替</button>') + '</div>').join('') + '</div>';
     if (!ME.isEditor) html += '<button class="btn sub" id="kids">わが子の登録</button>';
     if (ME.isOwner) {
