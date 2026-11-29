@@ -416,7 +416,7 @@
     let html = '';
     if (ME.isEditor) {
       html += '<div class="card"><label>期間</label><div class="chips"><button class="chip on" data-r="fy">今年度</button><button class="chip" data-r="half">上半期</button><button class="chip" data-r="free">期間を指定</button></div>' +
-        '<div style="display:flex;gap:6px"><div style="flex:1"><label>開始</label><input type="date" id="from" value="' + fyStart + '"></div><div style="flex:1"><label>終了</label><input type="date" id="to" value="' + fyEnd + '"></div></div>' +
+        '<div class="pair"><div><label>開始</label><input type="date" id="from" value="' + fyStart + '"></div><div><label>終了</label><input type="date" id="to" value="' + fyEnd + '"></div></div>' +
         '<label class="check" style="margin-top:8px;color:var(--ink)"><input type="checkbox" id="detail">取引明細を付ける（2ページ目以降）</label>' +
         '<button class="btn" id="make">PDFを作成</button><div id="result"></div></div>';
     }
@@ -554,7 +554,7 @@
       $app.innerHTML = '<div class="card"><label>種類</label><div class="chips">' + ME.eventTypes.map(t => '<button class="chip ' + (t === v.type ? 'on' : '') + '" data-t="' + t + '">' + t + '</button>').join('') + '</div>' +
         '<label>予定の名前</label><input id="title" value="' + esc(v.title) + '" placeholder="例 練習試合 vs ○○クラブ">' +
         '<label>日付</label><input type="date" id="date" value="' + esc(v.date) + '">' +
-        '<div style="display:flex;gap:6px"><div style="flex:1"><label>開始</label><input type="time" id="start" value="' + esc(v.start) + '"></div><div style="flex:1"><label>終了</label><input type="time" id="end" value="' + esc(v.end) + '"></div></div>' +
+        '<div class="pair"><div><label>開始</label><input type="time" id="start" value="' + esc(v.start) + '"></div><div><label>終了</label><input type="time" id="end" value="' + esc(v.end) + '"></div></div>' +
         '<label>場所</label><input id="place" value="' + esc(v.place) + '">' +
         '<label>連絡事項</label><textarea id="memo" placeholder="持ち物・集合場所など">' + esc(v.memo) + '</textarea>' +
         '<label>出欠の回答期限（任意）</label><input type="date" id="deadline" value="' + esc(v.deadline) + '">' +
