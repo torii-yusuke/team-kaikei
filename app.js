@@ -247,6 +247,8 @@
       '<div class="big ' + (t.kind === 'income' ? 'in' : 'out') + '">' + yen(t.amount) + '</div>' +
       '<div class="row"><div class="l">費目</div><div>' + esc(t.category) + '</div></div>' +
       '<div class="row"><div class="l">相手・店名</div><div>' + esc(t.party || '—') + '</div></div>' +
+      (t.time ? '<div class="row"><div class="l">時刻</div><div>' + esc(t.time) + '</div></div>' : '') +
+      (t.receiptNo ? '<div class="row"><div class="l">レシート番号</div><div>' + esc(t.receiptNo) + '</div></div>' : '') +
       '<div class="row"><div class="l">メモ</div><div>' + esc(t.memo || '—') + '</div></div>' +
       '<div class="row"><div class="l">登録方法</div><div>' + ({ photo: 'レシート写真', manual: '手入力', dues: '部費' }[t.method] || '') + '</div></div></div>';
     if (t.hasImage) html += '<button class="btn sub" id="img">レシート画像を見る</button>';
@@ -263,21 +265,32 @@
   /* ---------- 会計：手入力・修正・レシート確認 ---------- */
   VIEWS.entry = async function (p) {
     if (!ME.canEdit) throw new Error('登録できるのは会計担当の方だけです');
-    let v = { kind: 'expense', date: today(), amount: '', category: '', party: '', memo: '' };
-    let mode = 'new', pending = null;
-    if (p.tx && TX[p.tx]) { v = Object.assign({}, TX[p.tx]); mode = 'edit'; }
+    let v = { kind: 'expense', date: today(), amount: '', category: '', party: '', memo: '', time: '', receiptNo: '' };
+    let mode = 'new', pending = null, blocked = null;
+    if (p.tx && TX[p.tx]) { v = Object.assign({ time: '', receiptNo: '' }, TX[p.tx]); mode = 'edit'; }
     else if (p.tx) return go('list', {}, true);
     if (p.pending) {
       pending = await api('pending', { pendingId: p.pending });
-      v = { kind: 'expense', date: pending.date || today(), amount: pending.amount || '', category: pending.category || '', party: pending.party || '', memo: '' };
+      v = { kind: 'expense', date: pending.date || today(), amount: pending.amount || '', category: pending.category || '', party: pending.party || '', memo: '',
+        time: pending.time || '', receiptNo: pending.receiptNo || '' };
       mode = 'pending';
     }
     setTitle({ new: '手入力', edit: '取引の修正', pending: 'レシートの確認' }[mode]);
     const cats = () => ME.categories[v.kind];
+    const dupText = d => d.date + (d.time ? ' ' + d.time : '') + '・' + (d.party || '（店名なし）') + '・' + yen(d.amount);
+    /** 二重登録の判定で止められたときの表示。代表だけが「別の取引として登録」を選べる */
+    function dupBox(b) {
+      if (b.blocked === 'lock') return '<div class="card" id="dupbox"><div class="err">同じレシートがすでに登録されているため、登録しませんでした。<br>登録済み：' + esc(dupText(b.dup)) + '</div>' +
+        '<button class="btn sub" id="tolist">収支一覧を見る</button></div>';
+      return '<div class="card" id="dupbox"><div class="err">同じ店・日付・金額の取引がすでにあります（時刻が空欄のため、同じレシートか判断できません）。<br>登録済み：' + esc(dupText(b.dup)) + '</div>' +
+        (b.canForce ? '<div class="muted">別のレシートなら「別の取引として登録」を押してください（記録が残ります）。</div><button class="btn" id="force">別の取引として登録</button>'
+          : '<div class="muted">時刻がわかれば入力してください。別の取引として登録できるのは代表だけです。</div>') + '</div>';
+    }
     function draw() {
       let html = '';
       if (pending) html += '<div class="card"><div class="muted">AIが読み取った内容です。違っていたら直してください。</div>' +
-        (pending.duplicate ? '<div class="err">同じ日付・金額の取引がすでにあります。二重登録にご注意ください。</div>' : '') +
+        (pending.dupLevel === 'lock' && pending.dup ? '<div class="err">同じレシートがすでに登録されています（' + esc(dupText(pending.dup)) + '）。このままでは登録できません。</div>'
+          : pending.duplicate ? '<div class="err">同じ店・日付・金額の取引がすでにあります' + (pending.dup ? '（' + esc(dupText(pending.dup)) + '）' : '') + '。二重登録にご注意ください。</div>' : '') +
         (pending.hasImage ? '<button class="btn sub" id="img">レシート画像を見る</button>' : '') + '</div>';
       html += '<div class="card">';
       if (mode !== 'pending') html += '<label>区分</label><div class="seg"><button data-k="expense" class="' + (v.kind === 'expense' ? 'on no' : '') + '">支出</button><button data-k="income" class="' + (v.kind === 'income' ? 'on' : '') + '">収入</button></div>';
@@ -285,26 +298,43 @@
         '<label>金額（円）</label><input type="number" inputmode="numeric" id="amount" value="' + esc(v.amount) + '" placeholder="例 3280">' +
         '<label>費目</label><div class="chips">' + cats().map(c => '<button class="chip ' + (c === v.category ? 'on' : '') + '" data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
         '<label>' + (v.kind === 'income' ? '相手（誰から）' : '店名・支払先') + '</label><input id="party" value="' + esc(v.party) + '">' +
+        (v.kind === 'expense' ? '<label>時刻（レシートに印字があれば）</label><input type="time" id="time" value="' + esc(v.time) + '">' +
+          '<label>レシート番号（任意）</label><input id="receiptNo" value="' + esc(v.receiptNo) + '" placeholder="例 0012">' : '') +
         '<label>メモ</label><input id="memo" value="' + esc(v.memo) + '" placeholder="例 夏季大会のボール">' +
         '<div class="err" id="err"></div><button class="btn" id="save">' + (mode === 'edit' ? '修正を保存' : '登録する') + '</button></div>';
+      if (blocked) html += dupBox(blocked);
       $app.innerHTML = html;
-      const keep = () => { v.date = q('#date').value; v.amount = q('#amount').value; v.party = q('#party').value; v.memo = q('#memo').value; };
-      qa('[data-k]').forEach(b => b.onclick = () => { keep(); v.kind = b.dataset.k; v.category = ''; draw(); });
+      const keep = () => {
+        v.date = q('#date').value; v.amount = q('#amount').value; v.party = q('#party').value; v.memo = q('#memo').value;
+        if (q('#time')) { v.time = q('#time').value; v.receiptNo = q('#receiptNo').value; }
+      };
+      qa('[data-k]').forEach(b => b.onclick = () => { keep(); v.kind = b.dataset.k; v.category = ''; blocked = null; draw(); });
       qa('[data-c]').forEach(b => b.onclick = () => { keep(); v.category = b.dataset.c; draw(); });
+      // 内容を直し始めたら、前回の判定結果は消す（画面は描き直さない）
+      ['#date', '#amount', '#party', '#time', '#receiptNo'].forEach(s => { if (q(s)) q(s).addEventListener('input', () => { blocked = null; if (q('#dupbox')) q('#dupbox').remove(); }); });
       if (q('#img')) q('#img').onclick = () => openReceipt({ pendingId: pending.pendingId });
-      q('#save').onclick = e => {
+      if (q('#tolist')) q('#tolist').onclick = () => go('list', {}, true);
+      const save = (btn, force) => {
         keep();
         if (!v.category) { q('#err').textContent = '費目を選んでください'; return; }
-        busy(e.target, async () => {
-          const body = { date: v.date, kind: v.kind, category: v.category, amount: v.amount, party: v.party, memo: v.memo };
+        busy(btn, async () => {
+          const exp = v.kind === 'expense';
+          const body = { date: v.date, kind: v.kind, category: v.category, amount: v.amount, party: v.party, memo: v.memo, time: exp ? v.time : '', receiptNo: exp ? v.receiptNo : '' };
           let r;
-          if (mode === 'edit') r = await api('updateTx', { txId: v.txId, changes: body });
-          else r = await api('addTx', Object.assign(body, pending ? { pendingId: pending.pendingId } : {}));
-          toast('保存しました。残高 ' + yen(r.balance));
+          if (mode === 'edit') r = await api('updateTx', { txId: v.txId, changes: body, force: !!force });
+          else r = await api('addTx', Object.assign(body, pending ? { pendingId: pending.pendingId } : {}, { force: !!force }));
+          if (r.blocked) {
+            blocked = r; draw();
+            const box = q('#force') || q('#tolist'); if (box) box.scrollIntoView({ block: 'center' });
+            return;
+          }
+          toast((force ? '別の取引として' : '') + '保存しました。残高 ' + yen(r.balance));
           if (mode === 'pending') { setTimeout(() => liff.closeWindow(), 900); return; }
           go('list', {}, true);
-        }).catch(err => { q('#err').textContent = err.message; });
+        }).catch(err => { if (q('#err')) q('#err').textContent = err.message; });
       };
+      q('#save').onclick = e => save(e.target, false);
+      if (q('#force')) q('#force').onclick = e => save(e.target, true);
     }
     draw();
   };
