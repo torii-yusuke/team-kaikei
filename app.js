@@ -741,9 +741,11 @@
     return lastKey;
   }
 
+  // 残り枚数の表示。limit が null なら上限なし（テスト利用中）
+  function leftOf(u) { return !u || u.limit === null || u.limit === undefined ? '上限なし' : u.left + '/' + u.limit + '枚'; }
   function uploadButtonHtml(left) {
     return '<label class="btn" style="text-align:center;margin-top:0">写真をアップする<input type="file" accept="image/*" multiple id="file" style="display:none"></label>' +
-      '<div class="muted" style="text-align:center;margin:6px 0 12px">今月の残り ' + left + '枚</div>';
+      '<div class="muted" style="text-align:center;margin:6px 0 12px">今月の残り ' + (left === null || left === undefined ? '上限なし' : left + '枚') + '</div>';
   }
 
   VIEWS.albums = async function () {
@@ -802,7 +804,8 @@
     setTitle('設定・その他');
     const u = ME.usage;
     let html = '<div class="card"><div style="font-weight:700">' + esc(ME.team.name) + '</div><div class="muted">あなたの役割：' + esc(ME.roleLabel) + '<br>プラン：' + esc(ME.planLabel) + (ME.paidUntil ? '（有料期限 ' + esc(ME.paidUntil) + '）' : '') + '</div>' +
-      '<div class="muted" style="margin-top:6px">今月の残り：レシート ' + u.receipts.left + '/' + u.receipts.limit + '枚・写真 ' + u.photos.left + '/' + u.photos.limit + '枚</div></div>';
+      '<div class="muted" style="margin-top:6px">' + (ME.trialLastDay ? 'お試しは ' + esc(ME.trialLastDay) + ' まで<br>' : '') +
+      '今月の残り：レシート ' + leftOf(u.receipts) + '・写真 ' + leftOf(u.photos) + '</div></div>';
     if (ME.teams.length > 1) html += '<div class="card"><div class="muted">チームの切り替え</div>' + ME.teams.map(t => '<div class="row"><div class="l">' + esc(t.name) + '</div>' + (t.teamId === ME.team.teamId ? '<span class="tag green">表示中</span>' : '<button class="chip" data-sw="' + t.teamId + '">切替</button>') + '</div>').join('') + '</div>';
     if (!ME.isEditor) html += '<button class="btn sub" id="kids">わが子の登録</button>';
     if (ME.isOwner) {
@@ -851,7 +854,7 @@
       '<b>会計（会計担当・代表）</b><br>・レシート取込：メニューを押してから撮影 → 内容を確認して登録<br>・部費：月ごとにチェックして保存<br>・手入力：レシートのない支出や寄付金など<br>・収支報告書：期間を選んでPDFを作成<br><br>' +
       '<b>予定・出欠</b><br>・会計担当・代表が予定を作り、「LINEグループに出欠を依頼」でチームのグループに投稿<br>・保護者は予定を開いてお子さんの出欠を回答<br><br>' +
       '<b>写真</b><br>・「写真を送る」から送るか、アルバム画面でアップ<br>・その日の予定のアルバムに自動で入ります（予定がない日は月ごと）<br><br>' +
-      '<b>料金</b><br>初月無料、翌月から月額500円（税込）。写真の枠は追加料金で増やせます。</div>';
+      '<b>料金</b><br>' + (ME.trialMode === '30days' || !ME.priceText ? 'チーム作成から30日間無料、その後は月額500円（税込）。写真の枠は追加料金で増やせます。' : esc(ME.priceText) + '。') + '</div>';
   };
 
   /* ---------- 起動 ---------- */
