@@ -1,4 +1,4 @@
-/* チームポータル LIFF画面 */
+/* TEAMNITY（チームニティ） LIFF画面 */
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
